@@ -4,7 +4,7 @@ Uses the same GA operators as the notebook:
   Selection : Tournament / Roulette Wheel / Rank
   Crossover : One-Point / Two-Point
   Mutation  : Bit-Flip / Swap
-  Survivors : Generational with elitism / Replacement (replace first lower-fitness member)
+  Survivors : Generational with elitism / Replacement (insert child, remove the weakest member)
   + Elitism, crossover rate, tournament size, fitness weights, StratifiedKFold CV.
 
 Also shows the notebook's analysis: feature importance before/after GA,
@@ -142,8 +142,8 @@ def calculate_fitness(individual: Individual, W_ACC: float, W_RED: float) -> flo
 def tournament_selection(population, fitness_fn, num_parents, tournament_size=3):
     if not population:
         raise ValueError("Population cannot be empty.")
-    if num_parents <= 0:
-        raise ValueError("Number of parents must be positive.")
+    if num_parents < 2:
+        raise ValueError("Number of parents must be at least 2.")
     if not 1 <= tournament_size <= len(population):
         raise ValueError("Invalid tournament size.")
     parents = []
@@ -156,8 +156,8 @@ def tournament_selection(population, fitness_fn, num_parents, tournament_size=3)
 def RouletteWheelSelection(population, fitnessFunction, numParents):
     if not population:
         raise ValueError("Population cannot be empty.")
-    if numParents <= 0:
-        raise ValueError("Number of parents must be positive.")
+    if numParents < 2:
+        raise ValueError("Number of parents must be at least 2.")
     fitnessScores = [fitnessFunction(ind) for ind in population]
     totalFitness = sum(fitnessScores)
     if totalFitness <= 0:
@@ -181,8 +181,8 @@ def RankSelection(population, fitnessFunction, numParents):
     """Same as the notebook: best individual gets rank 1, weight = 1 / rank."""
     if not population:
         raise ValueError("Population cannot be empty.")
-    if numParents <= 0:
-        raise ValueError("Number of parents must be positive.")
+    if numParents < 2:
+        raise ValueError("Number of parents must be at least 2.")
     rankedPopulation = sorted(population, key=fitnessFunction, reverse=True)
     ranks = list(range(1, len(population) + 1))
     weights = [1 / rank for rank in ranks]
@@ -216,6 +216,8 @@ def OnePointCrossover(
     parent1, parent2, crossoverRate=0.8
 ) -> Tuple[Individual, Individual]:
     _check_parents(parent1, parent2, crossoverRate)
+    if len(parent1) < 2:
+        raise ValueError("One-point crossover requires at least 2 genes.")
     if random.random() < crossoverRate:
         point = random.randint(1, len(parent1) - 1)
         return parent1[:point] + parent2[point:], parent2[:point] + parent1[point:]
@@ -346,15 +348,16 @@ def run_ga(cfg, seed, on_generation, should_stop):
         mutatedChildren = [mutationFunction(c, cfg["MUTATION_RATE"]) for c in children]
 
         if cfg["survivor"] == "replacement":
-            # Replacement: insert each child into the population.
-            # Sort by decreasing fitness, enumerate from high to low and replace
-            # the first member with a fitness lower than the child.
+            # Replacement (same as the notebook): insert each child just before
+            # the first member with a lower fitness, then remove the last
+            # (weakest) member, so the population size stays the same.
             for child in mutatedChildren:
                 childFitness = fitnessFunction(child)
                 rankedPopulation = sorted(population, key=fitnessFunction, reverse=True)
                 for i, member in enumerate(rankedPopulation):
                     if fitnessFunction(member) < childFitness:
-                        rankedPopulation[i] = child
+                        rankedPopulation.insert(i, child)
+                        rankedPopulation.pop()
                         break
                 population = rankedPopulation
         else:
@@ -651,6 +654,10 @@ def read_config(form):
         raise ValueError("W_ACC and W_RED cannot both be 0.")
     if cfg["ELITE_SIZE"] >= cfg["POPULATION_SIZE"]:
         raise ValueError("ELITE_SIZE must be smaller than POPULATION_SIZE.")
+    if cfg["POPULATION_SIZE"] - cfg["ELITE_SIZE"] < 2:
+        raise ValueError(
+            "POPULATION_SIZE - ELITE_SIZE must be at least 2 (at least 2 parents are needed)."
+        )
     if (
         cfg["selection"] == "tournament"
         and cfg["TOURNAMENT_SIZE"] > cfg["POPULATION_SIZE"]
@@ -714,7 +721,7 @@ PAGE = """<!DOCTYPE html>
  <label for="mutation_type">Mutation</label>
  <select id="mutation_type"><option value="bit_flip">Bit-Flip</option><option value="swap">Swap</option></select>
  <label for="survivor">Survivor Selection</label>
- <select id="survivor"><option value="generational">Generational + Elitism</option><option value="replacement">Replacement (replace first lower fitness)</option></select>
+ <select id="survivor"><option value="generational">Generational + Elitism</option><option value="replacement">Replacement (replace worst)</option></select>
 
  <h3>GA Parameters</h3>
  <div class="row">
